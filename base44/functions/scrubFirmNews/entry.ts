@@ -17,6 +17,8 @@ export default async function(req: Request): Promise<Response> {
     const startDate = body.start_date || null;
     const endDate = body.end_date || null;
     const firmType = body.firm_type || null;
+    const offset = Number(body.offset) > 0 ? Number(body.offset) : 0;
+    const chunkSize = Math.min(Math.max(Number(body.batch_size) || 40, 1), 100);
     const tenantId = user.data?.linked_firm_id || null;
 
     // ── "all" mode: enqueue every firm for background scrubbing ──
@@ -24,9 +26,13 @@ export default async function(req: Request): Promise<Response> {
       if (user.role !== 'admin') {
         return Response.json({ error: 'Admin only' }, { status: 403 });
       }
-      const allFirms = await fetchFirmsByType(base44, firmType);
-      const activeFirms = allFirms.filter(f => !f.deleted_at);
-      const batchId = `scrub_${Date.now()}`;
+      const allFirms = await base44.asServiceRole.entities.Firm.filter({ deleted_at: null }, '-created_date', 5000);
+      const activeFirms = allFirms.filter(f => !f.deleted_at && (!firmType || f.firm_type === firmType));
+      const batchId = body.batch_id || `scrub_${Date.now()}`;
+      // Large firm sets are scrubbed in paced chunks (batch_size) so concurrent
+      // AI searches stay within the model rate limit; omit batch_size to enqueue all.
+      const chunk = body.batch_size ? activeFirms.slice(offset, offset + chunkSize) : activeFirms;
+      const nextOffset = offset + chunk.length < activeFirms.length ? offset + chunk.length : null;
 
       // Read global keyword settings (admin-managed) to focus the nightly scrub
       let globalKeywords = null;
@@ -54,14 +60,16 @@ export default async function(req: Request): Promise<Response> {
         firms: allFirmsList.filter(f => !f.deleted_at),
       };
 
-      // Process each firm as a background task so the function returns fast
-      for (const firm of activeFirms) {
+      // Process this chunk as background tasks so the function returns fast
+      for (const firm of chunk) {
         waitUntil(scrubOneFirm(base44, firm, batchId, null, globalKeywords, globalStartDate, globalEndDate, tagContext));
       }
 
       return Response.json({
         status: 'enqueued',
         total_firms: activeFirms.length,
+        enqueued: chunk.length,
+        next_offset: nextOffset,
         firm_type: firmType,
         batch_id: batchId,
         keywords: globalKeywords || [],
@@ -110,22 +118,9 @@ export default async function(req: Request): Promise<Response> {
 
     return Response.json({ status: 'success', created: created.length, items: created });
   } catch (error) {
+    console.error('scrubFirmNews error:', error.message, error.stack);
     return Response.json({ error: error.message }, { status: 500 });
   }
-}
-
-// ── Load firms for a scrub, optionally narrowed to a single firm type ──
-async function fetchFirmsByType(base44, firmType) {
-  const query = firmType ? { firm_type: firmType } : {};
-  const collected = [];
-  let cursor = null;
-  do {
-    const page = await base44.asServiceRole.entities.Firm.filter(query, { limit: 500, cursor });
-    const items = page?.items || [];
-    collected.push(...items);
-    cursor = page?.has_more ? page.next_cursor : null;
-  } while (cursor && collected.length < 5000);
-  return collected;
 }
 
 // ── Scrub a single firm: search the web for news, create FirmNews records ──

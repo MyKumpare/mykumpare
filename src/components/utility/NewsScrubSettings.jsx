@@ -36,6 +36,7 @@ export default function NewsScrubSettings() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
   const [scrubFirmType, setScrubFirmType] = useState("all");
+  const [scrubProgress, setScrubProgress] = useState(null);
 
   const { data: settings, isLoading } = useQuery({
     queryKey: ["news_scrub_settings"],
@@ -86,23 +87,39 @@ export default function NewsScrubSettings() {
 
   const handleRunScrub = async () => {
     setRunningScrub(true);
+    setScrubProgress({ done: 0, total: 0 });
+    const firmType = scrubFirmType === "all" ? null : scrubFirmType;
+    const CHUNK = 12;
+    let offset = 0;
+    let total = 0;
     try {
-      const res = await base44.functions.invoke('scrubFirmNews', {
-        mode: 'all',
-        firm_type: scrubFirmType === "all" ? null : scrubFirmType,
-        start_date: startDate || null,
-        end_date: endDate || null,
-      });
-      const count = res.data?.total_firms || 0;
+      while (true) {
+        const res = await base44.functions.invoke('scrubFirmNews', {
+          mode: 'all',
+          firm_type: firmType,
+          offset,
+          batch_size: CHUNK,
+          start_date: startDate || null,
+          end_date: endDate || null,
+        });
+        const data = res.data || {};
+        total = data.total_firms || 0;
+        setScrubProgress({ done: Math.min(offset + CHUNK, total), total });
+        if (data.next_offset === null || data.next_offset === undefined) break;
+        offset = data.next_offset;
+        // Pace the chunks so concurrent AI searches stay within the model rate limit
+        await new Promise(r => setTimeout(r, 11000));
+      }
       const rangeLabel = (startDate || endDate) ? ` between ${startDate || "anytime"} and ${endDate || "today"}` : "";
-      const scopeLabel = scrubFirmType === "all" ? "all firm types" : scrubFirmType;
+      const scopeLabel = firmType || "all firm types";
       toast({
         title: "News scrub started",
-        description: `Enqueued ${count} firm${count > 1 ? "s" : ""} (${scopeLabel}) for news scrubbing${rangeLabel}.`,
+        description: `Scrubbed ${total} firm${total === 1 ? "" : "s"} (${scopeLabel})${rangeLabel}. New items appear in each firm's News tab.`,
       });
     } catch (e) {
       toast({ title: "Scrub failed", description: e.message, variant: "destructive" });
     }
+    setScrubProgress(null);
     setRunningScrub(false);
   };
 
@@ -302,18 +319,33 @@ export default function NewsScrubSettings() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="h-8 gap-1 text-xs"
-                onClick={handleRunScrub}
-                disabled={runningScrub}
-              >
-                {runningScrub ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                {runningScrub ? "Starting..." : "Run Scrub Now"}
-              </Button>
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+              <div className="flex items-center gap-1.5">
+                <Select value={scrubFirmType} onValueChange={setScrubFirmType}>
+                  <SelectTrigger className="w-40 h-8 text-xs">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all" className="text-xs">All firm types</SelectItem>
+                    {firmTypes.map(t => (
+                      <SelectItem key={t} value={t} className="text-xs">{t}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1 text-xs"
+                  onClick={handleRunScrub}
+                  disabled={runningScrub}
+                >
+                  {runningScrub ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                  {runningScrub
+                    ? (scrubProgress?.total ? `Scrubbing ${scrubProgress.done}/${scrubProgress.total}...` : "Starting...")
+                    : "Run Scrub Now"}
+                </Button>
+              </div>
               <Button
                 type="button"
                 size="sm"
