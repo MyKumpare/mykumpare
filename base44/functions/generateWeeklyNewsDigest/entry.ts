@@ -1,4 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.40';
+import { groupFirmsByType } from '../../shared/weeklyReportGrouping.ts';
 
 // Generates a weekly summary of all tracked FirmNews items.
 // Returns structured data (news items grouped by firm + an AI executive
@@ -75,7 +76,8 @@ export default async function(req: Request): Promise<Response> {
         source_name: n.source_name,
       });
     }
-    const firms = Array.from(byFirm.values()).sort((a, b) => b.items.length - a.items.length);
+    // Group by firm type (Investment Manager, Allocator, …) rather than by item count
+    const firms = await groupFirmsByType(base44, Array.from(byFirm.values()));
 
     // Build a compact prompt for the AI synthesis
     const headlinesForLLM = weekNews.slice(0, 120).map(n =>

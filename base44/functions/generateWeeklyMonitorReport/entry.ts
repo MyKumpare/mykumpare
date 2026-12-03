@@ -1,4 +1,5 @@
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.40';
+import { groupFirmsByType } from '../../shared/weeklyReportGrouping.ts';
 
 // Generates a weekly Monitor summary aggregating firm news, contact activity,
 // and completed follow-up tasks. Returns structured data for PDF rendering.
@@ -90,7 +91,8 @@ export default async function(req: Request): Promise<Response> {
         source_name: n.source_name,
       });
     }
-    const firms = Array.from(byFirm.values()).sort((a, b) => b.items.length - a.items.length);
+    // Group by firm type (Investment Manager, Allocator, …) rather than by item count
+    const firms = await groupFirmsByType(dataClient, Array.from(byFirm.values()));
 
     // ── Format activities ──
     const activities = weekActivities

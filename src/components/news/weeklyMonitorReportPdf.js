@@ -256,7 +256,20 @@ export function generateWeeklyMonitorReportPdf(report) {
     sectionHeader("Tracked News by Firm");
     y += 6;
 
+    let currentType = null;
     for (const firm of report.firms) {
+      const typeLabel = firm.firm_type || "Unknown";
+      if (typeLabel !== currentType) {
+        currentType = typeLabel;
+        ensureSpace(46);
+        doc.setFillColor(241, 245, 249);
+        doc.roundedRect(margin, y - 11, contentW, 19, 4, 4, "F");
+        doc.setFontSize(10);
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(30, 41, 59);
+        doc.text(typeLabel.toUpperCase(), margin + 8, y + 2);
+        y += 26;
+      }
       ensureSpace(40);
       doc.setFontSize(12);
       doc.setFont("helvetica", "bold");
