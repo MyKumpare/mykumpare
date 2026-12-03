@@ -16,6 +16,7 @@ export default async function(req: Request): Promise<Response> {
     const keywords = Array.isArray(body.keywords) ? body.keywords.filter(k => k && k.trim()).map(k => k.trim()) : null;
     const startDate = body.start_date || null;
     const endDate = body.end_date || null;
+    const firmType = body.firm_type || null;
     const tenantId = user.data?.linked_firm_id || null;
 
     // ── "all" mode: enqueue every firm for background scrubbing ──
@@ -23,7 +24,7 @@ export default async function(req: Request): Promise<Response> {
       if (user.role !== 'admin') {
         return Response.json({ error: 'Admin only' }, { status: 403 });
       }
-      const allFirms = await base44.asServiceRole.entities.Firm.list('-created_date', 500);
+      const allFirms = await fetchFirmsByType(base44, firmType);
       const activeFirms = allFirms.filter(f => !f.deleted_at);
       const batchId = `scrub_${Date.now()}`;
 
@@ -61,6 +62,7 @@ export default async function(req: Request): Promise<Response> {
       return Response.json({
         status: 'enqueued',
         total_firms: activeFirms.length,
+        firm_type: firmType,
         batch_id: batchId,
         keywords: globalKeywords || [],
         start_date: globalStartDate,
@@ -110,6 +112,20 @@ export default async function(req: Request): Promise<Response> {
   } catch (error) {
     return Response.json({ error: error.message }, { status: 500 });
   }
+}
+
+// ── Load firms for a scrub, optionally narrowed to a single firm type ──
+async function fetchFirmsByType(base44, firmType) {
+  const query = firmType ? { firm_type: firmType } : {};
+  const collected = [];
+  let cursor = null;
+  do {
+    const page = await base44.asServiceRole.entities.Firm.filter(query, { limit: 500, cursor });
+    const items = page?.items || [];
+    collected.push(...items);
+    cursor = page?.has_more ? page.next_cursor : null;
+  } while (cursor && collected.length < 5000);
+  return collected;
 }
 
 // ── Scrub a single firm: search the web for news, create FirmNews records ──

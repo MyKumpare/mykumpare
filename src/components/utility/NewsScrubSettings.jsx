@@ -35,10 +35,19 @@ export default function NewsScrubSettings() {
   const [generatingDigest, setGeneratingDigest] = useState(false);
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
+  const [scrubFirmType, setScrubFirmType] = useState("all");
 
   const { data: settings, isLoading } = useQuery({
     queryKey: ["news_scrub_settings"],
     queryFn: () => base44.entities.NewsScrubSettings.list("-created_date", 10),
+  });
+
+  const { data: firmTypes = [] } = useQuery({
+    queryKey: ["firm_types_for_scrub"],
+    queryFn: async () => {
+      const rows = await base44.entities.FirmType.list();
+      return rows.map(r => r.name).filter(Boolean);
+    },
   });
 
   const existing = settings?.[0] || null;
@@ -78,12 +87,18 @@ export default function NewsScrubSettings() {
   const handleRunScrub = async () => {
     setRunningScrub(true);
     try {
-      const res = await base44.functions.invoke('scrubFirmNews', { mode: 'all', start_date: startDate || null, end_date: endDate || null });
+      const res = await base44.functions.invoke('scrubFirmNews', {
+        mode: 'all',
+        firm_type: scrubFirmType === "all" ? null : scrubFirmType,
+        start_date: startDate || null,
+        end_date: endDate || null,
+      });
       const count = res.data?.total_firms || 0;
       const rangeLabel = (startDate || endDate) ? ` between ${startDate || "anytime"} and ${endDate || "today"}` : "";
+      const scopeLabel = scrubFirmType === "all" ? "all firm types" : scrubFirmType;
       toast({
-        title: "Nightly scrub started",
-        description: `Enqueued ${count} firm${count > 1 ? "s" : ""} for news scrubbing${rangeLabel}.`,
+        title: "News scrub started",
+        description: `Enqueued ${count} firm${count > 1 ? "s" : ""} (${scopeLabel}) for news scrubbing${rangeLabel}.`,
       });
     } catch (e) {
       toast({ title: "Scrub failed", description: e.message, variant: "destructive" });
